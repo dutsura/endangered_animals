@@ -1,0 +1,69 @@
+# 1. ИМПОРТ БИБЛИОТЕК
+from PIL import Image
+import numpy as np
+import pandas as pd
+
+
+# 2. ПУТЬ К ФАЙЛУ КАРТЫ
+
+tif_path = r"C:\Users\evaol\OneDrive\Рабочий стол\population_data\Global_2020_PopulationDensity30sec_GPWv4.tiff"
+
+# 3. ОТКЛЮЧЕНИЕ ЗАЩИТЫ ОТ БОЛЬШИХ ФАЙЛОВ
+Image.MAX_IMAGE_PIXELS = None
+
+# 4. ЗАГРУЗКА КАРТЫ В ПАМЯТЬ
+
+print("Загрузка карты...")
+try:
+    img = Image.open(tif_path)
+    data = np.array(img)
+    h, w = data.shape[:2]
+    print("Карта загружена")
+except Exception as e:
+    print(f"Ошибка загрузки карты: {e}")
+    exit()
+
+    # 5. ФУНКЦИЯ ПОЛУЧЕНИЯ ПЛОТНОСТИ ПО КООРДИНАТАМ
+# =============================================================================
+# Вход: широта (lat) и долгота (lon)
+# Выход: плотность населения (человек на км²) или None
+#
+# Алгоритм:
+#   1. Проверяем что координаты не пустые (pd.isna)
+#   2. Переводим координаты в индексы пикселей на карте:
+#      x = (долгота + 180) / 360 * ширина_карты
+#      y = (90 - широта) / 180 * высота_карты
+#   3. Проверяем что индексы внутри границ карты
+#   4. Берём значение из матрицы data[y, x]
+#   5. Если значение > 0 - возвращаем, иначе None
+
+def get_pop(lat, lon):
+    if pd.isna(lat) or pd.isna(lon):
+        return None
+    try:
+        x = int((lon + 180) / 360 * w)
+        y = int((90 - lat) / 180 * h)
+        if 0 <= x < w and 0 <= y < h:
+            val = data[y, x]
+            return round(float(val), 2) if val > 0 else None
+    except:
+        pass
+    return None
+
+# 6. ЗАГРУЗКА ДАТАСЕТА ИЗ CSV
+
+df = pd.read_csv(r"C:\Users\evaol\OneDrive\Рабочий стол\population_data\Dataset_enriched.csv")
+
+print(f"Загружено строк: {len(df)}")
+
+# 7. ДОБАВЛЕНИЕ НОВОЙ КОЛОНКИ
+
+df['population_density'] = df.apply(lambda r: get_pop(r['lat_mean'], r['lon_mean']), axis=1)
+
+output_path = r"C:\Users\evaol\OneDrive\Рабочий стол\population_data\Dataset_with_population.csv"
+df.to_csv(output_path, index=False)
+
+print("Готово!")
+print(f"Сохранено в {output_path}")
+print("\nПервые 5 строк с новой колонкой:")
+print(df[['assessment_id', 'species', 'lat_mean', 'lon_mean', 'population_density']].head())
