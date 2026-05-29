@@ -1,0 +1,635 @@
+import pandas as pd
+import numpy as np
+import plotly.express as px
+import plotly.graph_objects as go
+import os
+import webbrowser
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import confusion_matrix, accuracy_score
+import warnings
+warnings.filterwarnings('ignore')
+
+print("=" * 60)
+print("🌲 EcoMonitor - Анализ динамики численности вымирающих видов животных")
+print("=" * 60)
+
+# ========== ПУТИ К ФАЙЛАМ ==========
+current_dir = os.path.dirname(os.path.abspath(__file__))
+file_path = os.path.join(current_dir, "Dataset_final.csv")
+file_path_ml = os.path.join(current_dir, "cleaned_biodiversity_data (2).csv")
+
+# ========== ЗАГРУЗКА ОСНОВНОГО ДАТАСЕТА ==========
+print(f"\n📂 Загружаем основной файл: Dataset_final.csv")
+if not os.path.exists(file_path):
+    print(f"\n❌ ФАЙЛ НЕ НАЙДЕН!")
+    exit()
+
+try:
+    df = pd.read_csv(file_path, encoding='utf-8')
+except:
+    try:
+        df = pd.read_csv(file_path, encoding='latin1')
+    except:
+        df = pd.read_csv(file_path, encoding='cp1251')
+print(f"✅ Основной датасет: {len(df)} строк")
+
+# ========== ЗАГРУЗКА ML ДАТАСЕТА ==========
+print(f"\n📂 Загружаем ML файл: cleaned_biodiversity_data (2).csv")
+df_ml = None
+if os.path.exists(file_path_ml):
+    try:
+        df_ml = pd.read_csv(file_path_ml, encoding='utf-8')
+    except:
+        try:
+            df_ml = pd.read_csv(file_path_ml, encoding='latin1')
+        except:
+            df_ml = pd.read_csv(file_path_ml, encoding='cp1251')
+    print(f"✅ ML датасет: {len(df_ml)} строк")
+else:
+    print(f"⚠️ ML датасет не найден")
+
+# ========== ПОДГОТОВКА ОСНОВНОГО ДАТАСЕТА ==========
+if 'Название' in df.columns and 'lat_mean' in df.columns:
+    df_clean = df.drop_duplicates(subset=['Название', 'lat_mean', 'lon_mean'])
+else:
+    df_clean = df
+
+# ========== ГРАФИКИ ОСНОВНОЙ СТАТИСТИКИ ==========
+def create_stats_charts():
+    charts = {}
+    
+    if 'Код категории' in df.columns:
+        status_counts = df['Код категории'].value_counts().reset_index()
+        status_counts.columns = ['Статус', 'Количество']
+        fig1 = px.bar(status_counts, x='Статус', y='Количество', 
+                      title='📊 Распределение видов по статусам МСОП',
+                      color='Количество', color_continuous_scale='Greens', text='Количество')
+        fig1.update_traces(textposition='outside', textfont=dict(color='#1a3a2a', size=12))
+        fig1.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(50,80,50,0.1)',
+                          font=dict(color='#1a3a2a', size=12), title_font=dict(color='#1a5a3a', size=16),
+                          margin=dict(l=50, r=30, t=50, b=50))
+        charts['fig1'] = fig1.to_html(full_html=False, include_plotlyjs='cdn')
+    else:
+        charts['fig1'] = '<p>❌ Нет данных о статусах</p>'
+
+    if 'Популяция' in df.columns:
+        pop_counts = df['Популяция'].value_counts().reset_index()
+        pop_counts.columns = ['Тренд', 'Количество']
+        fig2 = px.bar(pop_counts, x='Тренд', y='Количество', title='📈 Тренды популяции',
+                      color='Тренд', color_discrete_map={'стабильна': '#2d8a4f', 'снижается': '#d94a3a', 'увеличивается': '#3a8acc'},
+                      text='Количество')
+        fig2.update_traces(textposition='outside', textfont=dict(color='#1a3a2a', size=12))
+        fig2.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(50,80,50,0.1)',
+                          font=dict(color='#1a3a2a', size=12), title_font=dict(color='#1a5a3a', size=16),
+                          margin=dict(l=50, r=30, t=50, b=50))
+        charts['fig2'] = fig2.to_html(full_html=False, include_plotlyjs='cdn')
+    else:
+        charts['fig2'] = '<p>⚠️ Нет данных о популяции</p>'
+
+    if 'Год' in df.columns:
+        try:
+            df['Год'] = pd.to_numeric(df['Год'], errors='coerce')
+            yearly = df.groupby('Год').size().reset_index(name='Количество').dropna()
+            fig3 = px.line(yearly, x='Год', y='Количество', title='📅 Количество записей по годам', markers=True)
+            fig3.update_traces(line_color='#2d8a4f', marker=dict(size=10, color='#d94a3a'))
+            fig3.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(50,80,50,0.1)',
+                              font=dict(color='#1a3a2a', size=12), title_font=dict(color='#1a5a3a', size=16),
+                              margin=dict(l=50, r=30, t=50, b=50))
+            charts['fig3'] = fig3.to_html(full_html=False, include_plotlyjs='cdn')
+        except:
+            charts['fig3'] = '<p>⚠️ Не удалось построить график</p>'
+    else:
+        charts['fig3'] = '<p>⚠️ Нет данных о годах</p>'
+
+    if 'Название' in df.columns:
+        top_species = df['Название'].value_counts().head(10).reset_index()
+        top_species.columns = ['Вид', 'Количество наблюдений']
+        fig4 = px.bar(top_species, x='Количество наблюдений', y='Вид', orientation='h',
+                      title='🏆 Топ-10 видов по частоте наблюдений',
+                      color='Количество наблюдений', color_continuous_scale='Greens', text='Количество наблюдений')
+        fig4.update_traces(textposition='outside', textfont=dict(color='#1a3a2a', size=11))
+        fig4.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(50,80,50,0.1)',
+                          font=dict(color='#1a3a2a', size=12), title_font=dict(color='#1a5a3a', size=16),
+                          margin=dict(l=50, r=30, t=50, b=50))
+        charts['fig4'] = fig4.to_html(full_html=False, include_plotlyjs='cdn')
+    else:
+        charts['fig4'] = '<p>Нет данных</p>'
+
+    if 'lat_mean' in df.columns and 'lon_mean' in df.columns:
+        heatmap_df = df_clean.dropna(subset=['lat_mean', 'lon_mean'])
+        if len(heatmap_df) > 0:
+            fig5 = px.density_mapbox(heatmap_df, lat='lat_mean', lon='lon_mean', radius=15, zoom=1, height=550,
+                                     title='🔥 Тепловая карта плотности видов', color_continuous_scale='YlOrRd')
+            fig5.update_layout(mapbox_style="open-street-map", margin=dict(l=0, r=0, t=40, b=0))
+            charts['fig5'] = fig5.to_html(full_html=False, include_plotlyjs='cdn')
+        else:
+            charts['fig5'] = '<p>⚠️ Нет данных</p>'
+    else:
+        charts['fig5'] = '<p>❌ Нет координат</p>'
+
+    if 'Код категории' in df.columns and 'Страна' in df.columns:
+        cr_by_country = df[df['Код категории'] == 'CR']['Страна'].value_counts().head(10).reset_index()
+        cr_by_country.columns = ['Страна', 'Количество CR видов']
+        if len(cr_by_country) > 0:
+            fig6 = px.bar(cr_by_country, x='Страна', y='Количество CR видов',
+                          title='🔥 Топ-10 стран с критически опасными видами (CR)',
+                          color='Количество CR видов', color_continuous_scale='Reds', text='Количество CR видов')
+            fig6.update_traces(textposition='outside', textfont=dict(color='#1a3a2a', size=11))
+            fig6.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(50,80,50,0.1)',
+                              font=dict(color='#1a3a2a', size=12), title_font=dict(color='#1a5a3a', size=16),
+                              xaxis=dict(tickangle=-45), margin=dict(l=50, r=30, t=50, b=80))
+            charts['fig6'] = fig6.to_html(full_html=False, include_plotlyjs='cdn')
+        else:
+            charts['fig6'] = '<p>⚠️ Нет данных</p>'
+    else:
+        charts['fig6'] = '<p>⚠️ Нет данных о странах</p>'
+
+    if 'Место обитания' in df.columns:
+        habitat_counts = df['Место обитания'].value_counts().head(8).reset_index()
+        habitat_counts.columns = ['Местообитание', 'Количество']
+        fig7 = px.pie(habitat_counts, values='Количество', names='Местообитание',
+                      title='🏞️ Распределение по типам местообитаний',
+                      color_discrete_sequence=px.colors.sequential.Greens[2:], hole=0.4)
+        fig7.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(50,80,50,0.1)',
+                          font=dict(color='#1a3a2a', size=12), title_font=dict(color='#1a5a3a', size=16),
+                          margin=dict(l=50, r=30, t=50, b=50))
+        fig7.update_traces(textposition='inside', textinfo='percent+label')
+        charts['fig7'] = fig7.to_html(full_html=False, include_plotlyjs='cdn')
+    else:
+        charts['fig7'] = '<p>⚠️ Нет данных</p>'
+
+    if 'Стрессовый фактор' in df.columns:
+        stress_list = []
+        for stress in df['Стрессовый фактор'].dropna():
+            for s in str(stress).split(','):
+                s = s.strip()
+                if s and len(s) > 2: stress_list.append(s[:50])
+        if stress_list:
+            stress_counts = pd.Series(stress_list).value_counts().head(10).reset_index()
+            stress_counts.columns = ['Фактор', 'Количество']
+            fig8 = px.bar(stress_counts, x='Количество', y='Фактор', orientation='h',
+                          title='⚠️ Топ-10 стресс-факторов', color='Количество',
+                          color_continuous_scale='Oranges', text='Количество')
+            fig8.update_traces(textposition='outside', textfont=dict(color='#1a3a2a', size=10))
+            fig8.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(50,80,50,0.1)',
+                              font=dict(color='#1a3a2a', size=12), title_font=dict(color='#1a5a3a', size=16),
+                              margin=dict(l=50, r=30, t=50, b=50))
+            charts['fig8'] = fig8.to_html(full_html=False, include_plotlyjs='cdn')
+        else:
+            charts['fig8'] = '<p>⚠️ Нет данных</p>'
+    else:
+        charts['fig8'] = '<p>⚠️ Нет данных о стресс-факторах</p>'
+
+    if 'night_lights_avg_rad' in df.columns and 'Код категории' in df.columns:
+        lights_df = df[df['night_lights_avg_rad'].notna() & df['Код категории'].notna()]
+        if len(lights_df) > 0:
+            lights_data = lights_df.groupby('Код категории')['night_lights_avg_rad'].mean().reset_index()
+            lights_data.columns = ['Статус', 'Средняя яркость']
+            lights_data['Средняя яркость'] = lights_data['Средняя яркость'].round(1)
+            fig9 = px.bar(lights_data, x='Статус', y='Средняя яркость',
+                          title='💡 Антропогенная нагрузка (ночные огни)',
+                          color='Средняя яркость', color_continuous_scale='Oranges', text='Средняя яркость')
+            fig9.update_traces(textposition='outside', textfont=dict(color='#1a3a2a', size=11))
+            fig9.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(50,80,50,0.1)',
+                              font=dict(color='#1a3a2a', size=12), title_font=dict(color='#1a5a3a', size=16),
+                              margin=dict(l=50, r=30, t=50, b=50))
+            charts['fig9'] = fig9.to_html(full_html=False, include_plotlyjs='cdn')
+        else:
+            charts['fig9'] = '<p>⚠️ Нет данных</p>'
+    else:
+        charts['fig9'] = '<p>⚠️ Нет данных</p>'
+
+    if 'population_density' in df.columns and 'Код категории' in df.columns:
+        pop_dens_df = df[df['population_density'].notna() & df['Код категории'].notna()]
+        if len(pop_dens_df) > 0:
+            pop_dens_data = pop_dens_df.groupby('Код категории')['population_density'].mean().reset_index()
+            pop_dens_data.columns = ['Статус', 'Средняя плотность']
+            pop_dens_data['Средняя плотность'] = pop_dens_data['Средняя плотность'].round(1)
+            fig10 = px.bar(pop_dens_data, x='Статус', y='Средняя плотность',
+                           title='👥 Плотность населения по статусам видов',
+                           color='Средняя плотность', color_continuous_scale='Blues', text='Средняя плотность')
+            fig10.update_traces(textposition='outside', textfont=dict(color='#1a3a2a', size=11))
+            fig10.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(50,80,50,0.1)',
+                               font=dict(color='#1a3a2a', size=12), title_font=dict(color='#1a5a3a', size=16),
+                               margin=dict(l=50, r=30, t=50, b=50))
+            charts['fig10'] = fig10.to_html(full_html=False, include_plotlyjs='cdn')
+        else:
+            charts['fig10'] = '<p>⚠️ Нет данных</p>'
+    else:
+        charts['fig10'] = '<p>⚠️ Нет данных</p>'
+
+    if 'lat_mean' in df.columns and 'lon_mean' in df.columns:
+        map_df = df_clean.dropna(subset=['lat_mean', 'lon_mean'])
+        if len(map_df) > 0:
+            fig11 = px.scatter_mapbox(map_df, lat='lat_mean', lon='lon_mean',
+                                      color='Код категории' if 'Код категории' in df.columns else None,
+                                      hover_data=['Название', 'Страна', 'Популяция'] if 'Популяция' in df.columns else ['Название'],
+                                      zoom=1, height=550, title='🗺️ Географическое распределение видов')
+            fig11.update_layout(mapbox_style="open-street-map", margin=dict(l=0, r=0, t=40, b=0))
+            charts['fig11'] = fig11.to_html(full_html=False, include_plotlyjs='cdn')
+        else:
+            charts['fig11'] = '<p>⚠️ Нет данных</p>'
+    else:
+        charts['fig11'] = '<p>❌ Нет координат</p>'
+
+    if 'forest_cover_percent' in df.columns and 'Код категории' in df.columns:
+        forest_df = df[df['forest_cover_percent'].notna() & df['Код категории'].notna()]
+        if len(forest_df) > 0:
+            forest_data = forest_df.groupby('Код категории')['forest_cover_percent'].mean().reset_index()
+            forest_data.columns = ['Статус', 'Лесной покров (%)']
+            forest_data['Лесной покров (%)'] = forest_data['Лесной покров (%)'].round(1)
+            fig12 = px.bar(forest_data, x='Статус', y='Лесной покров (%)',
+                           title='🌲 Лесной покров по статусам видов',
+                           color='Лесной покров (%)', color_continuous_scale='Greens', text='Лесной покров (%)')
+            fig12.update_traces(textposition='outside', textfont=dict(color='#1a3a2a', size=11))
+            fig12.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(50,80,50,0.1)',
+                               font=dict(color='#1a3a2a', size=12), title_font=dict(color='#1a5a3a', size=16),
+                               margin=dict(l=50, r=30, t=50, b=50))
+            charts['fig12'] = fig12.to_html(full_html=False, include_plotlyjs='cdn')
+        else:
+            charts['fig12'] = '<p>⚠️ Нет данных</p>'
+    else:
+        charts['fig12'] = '<p>⚠️ Нет данных</p>'
+
+    if 'Средняя температура за год (°C)' in df.columns and 'Код категории' in df.columns:
+        temp_df = df[df['Средняя температура за год (°C)'].notna() & df['Код категории'].notna()]
+        if len(temp_df) > 0:
+            temp_data = temp_df.groupby('Код категории')['Средняя температура за год (°C)'].mean().reset_index()
+            temp_data.columns = ['Статус', 'Температура (°C)']
+            temp_data['Температура (°C)'] = temp_data['Температура (°C)'].round(1)
+            fig13 = px.bar(temp_data, x='Статус', y='Температура (°C)',
+                           title='🌡️ Средняя температура по статусам видов',
+                           color='Температура (°C)', color_continuous_scale='Reds', text='Температура (°C)')
+            fig13.update_traces(textposition='outside', textfont=dict(color='#1a3a2a', size=11))
+            fig13.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(50,80,50,0.1)',
+                               font=dict(color='#1a3a2a', size=12), title_font=dict(color='#1a5a3a', size=16),
+                               margin=dict(l=50, r=30, t=50, b=50))
+            charts['fig13'] = fig13.to_html(full_html=False, include_plotlyjs='cdn')
+        else:
+            charts['fig13'] = '<p>⚠️ Нет данных</p>'
+    else:
+        charts['fig13'] = '<p>⚠️ Нет данных</p>'
+    
+    return charts
+
+# ========== ГРАФИКИ ПРЕДСКАЗАНИЯ (ML) ==========
+# ========== ГРАФИКИ ПРЕДСКАЗАНИЯ (ML) ==========
+def create_prediction_charts(df_ml=None):
+    charts = {}
+    
+    if df_ml is None:
+        charts['pred_error'] = '<p>❌ ML датасет не загружен</p>'
+        return charts
+    
+    try:
+        print(f"📊 ML датасет: {len(df_ml)} строк")
+        ml_df = df_ml.copy()
+        
+        # Переименование
+        rename_dict = {
+            'human_footprint': 'Индекс человеческого влияния',
+            'lat_mean': 'Средняя широта',
+            'lon_mean': 'Средняя долгота'
+        }
+        for old, new in rename_dict.items():
+            if old in ml_df.columns:
+                ml_df.rename(columns={old: new}, inplace=True)
+
+        # Удаляем признак-подсказку
+        if 'Код категории' in ml_df.columns:
+            ml_df.drop(columns=['Код категории'], inplace=True)
+
+        # Булевы в int
+        for col in ml_df.select_dtypes(include=['bool']).columns:
+            ml_df[col] = ml_df[col].astype(int)
+
+        if 'Популяция' not in ml_df.columns:
+            charts['pred_error'] = '<p>❌ Нет столбца Популяция</p>'
+            return charts
+
+        X = ml_df.drop(columns=['Популяция', 'Год', 'occ_count'], errors='ignore')
+        y = ml_df['Популяция']
+        
+        # Только числовые
+        X = X.select_dtypes(include=[np.number])
+        X = X.fillna(X.median())
+
+        lat_col = 'Средняя широта' if 'Средняя широта' in X.columns else ('lat_mean' if 'lat_mean' in X.columns else None)
+        lon_col = 'Средняя долгота' if 'Средняя долгота' in X.columns else ('lon_mean' if 'lon_mean' in X.columns else None)
+        species_col = 'Вид' if 'Вид' in ml_df.columns else ('Название' if 'Название' in ml_df.columns else None)
+
+        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
+
+        model = RandomForestClassifier(n_estimators=100, class_weight='balanced', random_state=42, n_jobs=-1)
+        model.fit(X_train, y_train)
+
+        y_pred = model.predict(X_test)
+        y_proba = model.predict_proba(X_test)
+        accuracy = accuracy_score(y_test, y_pred)
+        print(f"✅ Точность ML: {accuracy:.3f}")
+
+        # Матрица ошибок
+        conf_matrix = confusion_matrix(y_test, y_pred)
+        unique_classes = sorted(set(y_test) | set(y_pred))
+        fig_conf = go.Figure(data=go.Heatmap(z=conf_matrix, x=unique_classes, y=unique_classes,
+                                             colorscale='YlOrRd', text=conf_matrix, texttemplate="%{text}",
+                                             textfont={"size": 16}, colorbar=dict(title="Количество")))
+        fig_conf.update_layout(title=f'🎯 Матрица ошибок (точность: {accuracy:.2%})',
+                               xaxis_title='Предсказано', yaxis_title='Реально',
+                               paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(50,80,50,0.1)',
+                               font=dict(color='#1a3a2a', size=12), title_font=dict(color='#1a5a3a', size=16),
+                               margin=dict(l=50, r=30, t=50, b=50))
+        charts['pred_confusion'] = fig_conf.to_html(full_html=False, include_plotlyjs='cdn')
+
+        # Важность признаков
+        importances = model.feature_importances_
+        indices = np.argsort(importances)[::-1]
+        top_features = [X.columns[indices[i]] for i in range(min(10, len(X.columns)))]
+        top_importances = [importances[indices[i]] for i in range(min(10, len(X.columns)))]
+        sorted_idx = np.argsort(top_importances)
+        sorted_features = [top_features[i] for i in sorted_idx]
+        sorted_importances = [top_importances[i] for i in sorted_idx]
+
+        fig_imp = go.Figure(go.Bar(y=sorted_features, x=sorted_importances, orientation='h',
+                                   marker=dict(color=['#e74c3c', '#e67e22', '#f39c12', '#27ae60', '#2ecc71',
+                                                      '#3498db', '#2980b9', '#9b59b6', '#8e44ad', '#1abc9c'][:len(sorted_features)]),
+                                   text=[f'{v:.4f}' for v in sorted_importances], textposition='outside'))
+        fig_imp.update_layout(title='🔑 Топ-10 важнейших признаков', xaxis_title='Важность',
+                              paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(50,80,50,0.1)',
+                              font=dict(color='#1a3a2a', size=12), title_font=dict(color='#1a5a3a', size=16),
+                              margin=dict(l=50, r=30, t=50, b=50))
+        charts['pred_importance'] = fig_imp.to_html(full_html=False, include_plotlyjs='cdn')
+
+        # Карта скрытых угроз
+        if lat_col and lon_col and lat_col in X_test.columns and lon_col in X_test.columns:
+            test_lats = X_test[lat_col].values
+            test_lons = X_test[lon_col].values
+            unique_classes_list = list(model.classes_)
+            y_proba_test = y_proba  # ИСПРАВЛЕНО: используем y_proba вместо неопределенной переменной
+            accuracy_test = accuracy  # ИСПРАВЛЕНО: используем accuracy вместо неопределенной переменной
+            
+            declining_idx, stable_idx, critical_idx = None, None, None
+            for i, cls in enumerate(unique_classes_list):
+                cls_lower = str(cls).lower()
+                if any(kw in cls_lower for kw in ['declining', 'снижается']): declining_idx = i
+                if any(kw in cls_lower for kw in ['stable', 'стабильна', 'увеличивается']): stable_idx = i
+                if any(kw in cls_lower for kw in ['critical', 'критически']): critical_idx = i
+            
+            if stable_idx is None: stable_idx = 0
+            if declining_idx is None: declining_idx = 1 if len(unique_classes_list) > 1 else 0
+            if critical_idx is None: critical_idx = 2 if len(unique_classes_list) > 2 else 0
+            
+            proba_declining = y_proba_test[:, declining_idx]
+            y_pred_idx = np.argmax(y_proba_test, axis=1)
+            
+            # Преобразуем y_test в индексы
+            class_to_idx = {cls: i for i, cls in enumerate(unique_classes_list)}
+            y_test_idx = np.array([class_to_idx.get(cls, 1) for cls in y_test])
+
+            # Собираем точки по классам
+            stable_lats, stable_lons = [], []
+            declining_lats, declining_lons = [], []
+            critical_lats, critical_lons = [], []
+            
+            # Точки с ошибками
+            hidden_threat_lats, hidden_threat_lons, hidden_threat_probs = [], [], []
+            critical_error_lats, critical_error_lons, critical_error_probs = [], [], []
+
+            for i in range(len(X_test)):
+                lat, lon = test_lats[i], test_lons[i]
+                true_idx, pred_idx = y_test_idx[i], y_pred_idx[i]
+                prob_decl = proba_declining[i]
+
+                if true_idx == stable_idx:
+                    stable_lats.append(lat)
+                    stable_lons.append(lon)
+                    if pred_idx == declining_idx:
+                        hidden_threat_lats.append(lat)
+                        hidden_threat_lons.append(lon)
+                        hidden_threat_probs.append(prob_decl)
+                elif true_idx == declining_idx:
+                    declining_lats.append(lat)
+                    declining_lons.append(lon)
+                    if pred_idx == stable_idx:
+                        critical_error_lats.append(lat)
+                        critical_error_lons.append(lon)
+                        critical_error_probs.append(prob_decl)
+                elif true_idx == critical_idx:
+                    critical_lats.append(lat)
+                    critical_lons.append(lon)
+
+            # Создание карты
+            # Создание карты
+            # Создание карты
+            fig_map = go.Figure()
+
+            if hidden_threat_lats:
+                fig_map.add_trace(go.Scattermapbox(
+                    lat=hidden_threat_lats, lon=hidden_threat_lons,
+                    mode='markers',
+                    marker=dict(
+                        size=10,  # Увеличенный размер
+                        color='darkorange',
+                        opacity=0.85
+                    ),
+                    name=f'⚠️ Скрытая угроза ({len(hidden_threat_lats)})',
+                    hovertext=[f'⚠️ Скрытая угроза<br>Вероятность: {p:.2f}' for p in hidden_threat_probs],
+                    hoverinfo='text'
+                ))
+
+            if critical_error_lats:
+                fig_map.add_trace(go.Scattermapbox(
+                    lat=critical_error_lats, lon=critical_error_lons,
+                    mode='markers',
+                    marker=dict(
+                        size=10,  # Еще крупнее для критических ошибок
+                        color='darkred',
+                        opacity=0.85
+                    ),
+                    name=f'🔴 Критическая ошибка ({len(critical_error_lats)})',
+                    hovertext=[f'🔴 Критическая ошибка<br>Вероятность: {p:.2f}' for p in critical_error_probs],
+                    hoverinfo='text'
+                ))
+
+            fig_map.update_layout(
+                mapbox=dict(
+                    style="open-street-map",
+                    center=dict(lat=0, lon=0),
+                    zoom=1.5  # Увеличим масштаб
+                ),
+                title='🗺️ Карта скрытых экологических угроз',
+                height=650,
+                paper_bgcolor='rgba(0,0,0,0)',
+                margin=dict(l=0, r=0, t=40, b=0),
+                legend=dict(
+                    yanchor="top", y=0.99, xanchor="left", x=0.01,
+                    bgcolor="rgba(255, 255, 255, 0.9)",
+                    bordercolor="rgba(0,0,0,0.2)",
+                    borderwidth=1,
+                    font=dict(size=12)
+                )
+            )
+            
+            charts['pred_map'] = fig_map.to_html(full_html=False, include_plotlyjs='cdn')
+            charts['pred_conclusions'] = f"""
+            <div style="background: rgba(255,255,255,0.1); border-radius: 15px; padding: 20px; margin-top: 20px; color: white;">
+                <h3 style="color: #a8f0a8;">📊 РЕЗУЛЬТАТЫ АНАЛИЗА (ML датасет)</h3>
+                <p>📊 Проверено: <strong>{len(y_test):,}</strong> точек</p>
+                <p>✅ Точность: <strong>{accuracy_test:.2%}</strong></p>
+                <p>🟢 Стабильных: <strong>{len(stable_lats):,}</strong> | 🟡 Снижающихся: <strong>{len(declining_lats):,}</strong> | 🔴 Критических: <strong>{len(critical_lats):,}</strong></p>
+                <p>⚠️ Скрытые угрозы: <strong>{len(hidden_threat_lats)}</strong> </p>
+                <p>🔴 Критические ошибки: <strong>{len(critical_error_lats)}</strong> </p>
+            </div>"""
+        else:
+            charts['pred_map'] = '<p>⚠️ Нет координат для карты</p>'
+            charts['pred_conclusions'] = ''
+
+    except Exception as e:
+        import traceback
+        print(f"❌ Ошибка: {str(e)}")
+        print(traceback.format_exc())
+        charts['pred_error'] = f'<p>❌ Ошибка: {str(e)}</p>'
+    
+    return charts
+# ========== СОЗДАНИЕ ГРАФИКОВ ==========
+print("\n📊 Создание графиков...")
+stats_charts = create_stats_charts()
+pred_charts = create_prediction_charts(df_ml)
+print("✅ Готово")
+
+# ========== ПЛАШКИ ==========
+total_records = len(df)
+cr_count = len(df[df['Код категории'] == 'CR']) if 'Код категории' in df.columns else 0
+threatened = len(df[df['Код категории'].isin(['VU', 'EN', 'CR'])]) if 'Код категории' in df.columns else 0
+declining = len(df[df['Популяция'] == 'снижается']) if 'Популяция' in df.columns else 0
+stable = len(df[df['Популяция'] == 'стабильна']) if 'Популяция' in df.columns else 0
+increasing = len(df[df['Популяция'] == 'увеличивается']) if 'Популяция' in df.columns else 0
+
+# ========== HTML ==========
+html_content = f'''<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>EcoMonitor</title>
+    <script src="https://cdn.plot.ly/plotly-3.0.1.min.js"></script>
+    <style>
+        * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+        body {{ font-family: 'Segoe UI', sans-serif; background: linear-gradient(135deg, #1a3a2a, #2a5a3a, #1a4a2a); padding: 20px; min-height: 100vh; }}
+        .container {{ max-width: 1600px; margin: 0 auto; }}
+        .header {{ background: linear-gradient(135deg, #0a2a1a, #1a4a2a); border-radius: 25px; padding: 30px; margin-bottom: 25px; color: white; }}
+        .header h1 {{ font-size: 2.2em; }}
+        .header h1 span {{ color: #a8f0a8; }}
+        .tabs {{ display: flex; gap: 10px; margin-bottom: 25px; }}
+        .tab-button {{ padding: 15px 30px; background: rgba(255,255,255,0.15); border: 2px solid rgba(168,240,168,0.3); color: #a8f0a8; border-radius: 15px; cursor: pointer; font-size: 1.1em; font-weight: bold; }}
+        .tab-button.active {{ background: rgba(168,240,168,0.2); border-color: #a8f0a8; color: white; }}
+        .tab-content {{ display: none; }}
+        .tab-content.active {{ display: block; }}
+        .stats-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 15px; margin-bottom: 25px; }}
+        .stat-card {{ background: rgba(255,255,255,0.92); border-radius: 20px; padding: 20px; text-align: center; border-bottom: 4px solid #2d8a4f; }}
+        .stat-number {{ font-size: 2.2em; font-weight: bold; color: #1a5a3a; }}
+        .stat-label {{ font-size: 0.95em; color: #4a6a4a; margin-top: 8px; }}
+        .chart-card {{ background: rgba(255,255,255,0.92); border-radius: 20px; padding: 20px; margin-bottom: 25px; }}
+        .section-title {{ font-size: 1.5em; margin: 30px 0 20px 0; color: #e8f0e0; padding-left: 15px; border-left: 4px solid #a8f0a8; }}
+        .footer {{ background: rgba(20,40,20,0.6); border-radius: 15px; padding: 15px; text-align: center; color: #a0c0a0; font-size: 11px; }}
+        p {{ color: white; font-size: 15px; }}
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="header">
+        <h1>🌲 <span>EcoMonitor</span> 🌿</h1>
+        <p><strong>Анализ динамики численности вымирающих видов животных</strong></p>
+        <p style="font-size: 12px; margin-top: 10px;">📊 Данные загружены: {total_records:,} записей</p>
+    </div>
+    
+    <div class="tabs">
+        <button class="tab-button active" onclick="openTab(event, 'tab-stats')">📊 Основная статистика</button>
+        <button class="tab-button" onclick="openTab(event, 'tab-predict')">🔮 Предсказание состояния популяции</button>
+    </div>
+    
+
+
+     <div class="stats-grid">
+        <div class="stat-card"><div class="stat-number">{total_records:,}</div><div class="stat-label">записей просканировано</div></div>
+        <div class="stat-card"><div class="stat-number" style="color:#d94a3a">{cr_count:,}</div><div class="stat-label">вида на грани полного исчезновения</div></div>
+        <div class="stat-card"><div class="stat-number" style="color:#e67e22">{threatened:,}</div><div class="stat-label">видов под угрозой исчезновения</div></div>
+        <div class="stat-card"><div class="stat-number" style="color:#d94a3a">{declining:,}</div><div class="stat-label">вида со снижением популяции</div></div>
+        <div class="stat-card"><div class="stat-number" style="color:#2d8a4f">{stable:,}</div><div class="stat-label">постоянных по численности популяции</div></div>
+        <div class="stat-card"><div class="stat-number" style="color:#3a8acc">{increasing:,}</div><div class="stat-label">увеличивающаяся популяция</div></div>
+    </div>
+
+    <p>Полная классификация МСОП:</p> 
+    <p>EX (Extinct) — Полностью вымершие.</p>
+    <p>EW (Extinct in the Wild) — Исчезнувшие в дикой природе.</p>
+    <p>CR (Critically Endangered) — На грани исчезновения.</p>
+    <p>EN (Endangered) — Исчезающие.</p>
+    <p>VU (Vulnerable) — Уязвимые.</p>
+    <p>NT (Near Threatened) — Близки к уязвимому положению.</p>
+    <p>LC (Least Concern) — Наименьшая угроза.</p>
+    <p>DD (Data Deficient) — Недостаточно данных для оценки.</p>
+    <p>NE (Not Evaluated) — Статус не оценен.</p>
+    
+    <!-- Содержимое вкладки "Основная статистика" -->
+
+
+
+    
+    
+    <div id="tab-stats" class="tab-content active">
+        <h2 class="section-title">📊 Основная статистика</h2>
+        <div class="chart-card">{stats_charts.get('fig1', '')}</div>
+        <div class="chart-card">{stats_charts.get('fig4', '')}</div>
+        <div class="chart-card">{stats_charts.get('fig2', '')}</div>
+        <div class="chart-card">{stats_charts.get('fig3', '')}</div>
+        <h2 class="section-title">🗺️ География</h2>
+        <div class="chart-card">{stats_charts.get('fig11', '')}</div>
+        <div class="chart-card">{stats_charts.get('fig5', '')}</div>
+        <div class="chart-card">{stats_charts.get('fig6', '')}</div>
+        <div class="chart-card">{stats_charts.get('fig7', '')}</div>
+        <h2 class="section-title">⚠️ Угрозы</h2>
+        <div class="chart-card">{stats_charts.get('fig8', '')}</div>
+        <h2 class="section-title">💡 Антропогенная нагрузка</h2>
+        <div class="chart-card">{stats_charts.get('fig9', '')}</div>
+        <div class="chart-card">{stats_charts.get('fig10', '')}</div>
+        <h2 class="section-title">🌲 Экология</h2>
+        <div class="chart-card">{stats_charts.get('fig12', '')}</div>
+        <h2 class="section-title">🌡️ Климат</h2>
+        <div class="chart-card">{stats_charts.get('fig13', '')}</div>
+    </div>
+    
+    <div id="tab-predict" class="tab-content">
+        <h2 class="section-title">🔮 Предсказание состояния популяции</h2>
+        {pred_charts.get('pred_error', '')}
+        <h3 style="color: #a8f0a8;">🎯 Качество модели</h3>
+        <div class="chart-card">{pred_charts.get('pred_confusion', '')}</div>
+        <h3 style="color: #a8f0a8;">🔑 Важность признаков</h3>
+        <div class="chart-card">{pred_charts.get('pred_importance', '')}</div>
+        <h3 style="color: #a8f0a8;">🗺️ Карта скрытых угроз</h3>
+        <div class="chart-card">{pred_charts.get('pred_map', '')}</div>
+        {pred_charts.get('pred_conclusions', '')}
+    </div>
+    
+    <div class="footer"><p>Выполнили студенты ИЕНиМ УрФУ: Гручина Ульяна, Захарова Злата, Качмашева Анастасия, Лифанов Владислав, Олиферчук Евгения, Рублева Ольга</p></div>
+</div>
+<script>
+function openTab(evt, tabId) {{
+    document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+    document.querySelectorAll('.tab-button').forEach(el => el.classList.remove('active'));
+    document.getElementById(tabId).classList.add('active');
+    evt.currentTarget.classList.add('active');
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 100);
+}}
+</script>
+</body>
+</html>'''
+
+# ========== СОХРАНЕНИЕ ==========
+output_file = os.path.join(current_dir, 'dashboard_full.html')
+with open(output_file, 'w', encoding='utf-8') as f:
+    f.write(html_content)
+
+print(f"\n📊 Дашборд создан: {output_file}")
+print("🚀 Открываю в браузере...")
+webbrowser.open(f'file://{os.path.abspath(output_file)}')
+print("✅ ГОТОВО!")
